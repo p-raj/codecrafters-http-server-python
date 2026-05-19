@@ -3,9 +3,43 @@ import socket  # noqa: F401
 CRLF = "\r\n"
 
 ####################
+# Request Utils
+####################
+def process_request(data: bytes):
+    data = data.decode()
+    data = data.split(CRLF)
+    req = data[0]
+    headers = []
+    for h in data[1:]:
+        if h == "":
+            break
+        headers.append(h)
+
+    print(req, headers)
+    _process_headers(headers)
+    return _process_req(req)
+
+def _process_req(req: str):
+    req = req.split(" ")
+    print("<_process_req> | ", req)
+    if req[0] == "GET":
+        if req[1] == "/":
+            return get_ok_status()
+        else:
+            return get_missing_status()
+
+def _process_headers(headers: list):
+    print("<_process_headers> | ", headers)
+
+
+####################
 # Response Utils
 ####################
-def get_status() -> str:
+def get_missing_status() -> str:
+    return _build_response(["HTTP/1.1 404 Not Found", [""]])
+
+
+def get_ok_status() -> str:
     return _build_response(["HTTP/1.1 200 OK", [""]])
 
 def _build_response(arr):
@@ -29,10 +63,12 @@ def main():
     server_socket = socket.create_server(("localhost", 4221), reuse_port=True)
     conn, addr = server_socket.accept() # wait for client
     with conn:
-        print(f"Connected by {addr}")
-        data = conn.recv(1024)
-        print(data)
-        conn.sendall(get_status().encode())
+        while True:
+            print(f"Connected by {addr}")
+            data = conn.recv(1024)
+            if not data:
+                break
+            conn.sendall(process_request(data).encode())
 
 ####################
 # Main
