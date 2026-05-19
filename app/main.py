@@ -28,7 +28,7 @@ def _process_req(req: str, headers: list, work_dir: str | None, body: str | None
     _process_headers(headers)
     if req[0] == "GET":
         if req[1] == "/":
-            return get_ok_status()
+            return get_ok_status(headers)
         elif req[1].startswith("/echo"):
             return get_echo_status(req[1], headers)
         elif req[1].startswith("/user-agent"):
@@ -36,12 +36,12 @@ def _process_req(req: str, headers: list, work_dir: str | None, body: str | None
         elif req[1].startswith("/files"):
             return get_file_status(req[1], headers, work_dir)
         else:
-            return get_missing_status()
+            return get_missing_status(headers)
     elif req[0] == "POST":
         if req[1].startswith("/files"):
             return post_file_status(req[1], headers, work_dir, body)
         else:
-            return get_missing_status()
+            return get_missing_status(headers)
 def _process_headers(headers: list):
     print("<_process_headers> | ", headers)
 
@@ -49,6 +49,24 @@ def _process_headers(headers: list):
 ####################
 # Response Utils
 ####################
+def _compression(request_headers: list) -> str | None:
+    _UA = "Accept-Encoding: "
+    compression = None
+    for h in request_headers:
+        if h.startswith(_UA):
+            if "gzip" in h.split(_UA)[-1]:
+                compression = "gzip"
+                break
+    return compression
+
+def process_body(body: str, request_headers: list):
+    cmprs = _compression(request_headers)
+    print("<process_body>", cmprs, cmprs == "gzip")
+    if not cmprs:
+        return body, [f"Content-Length: {len(body)}"]
+    elif cmprs == "gzip":
+        return body, [f"Content-Length: {len(body)}", f"Content-Encoding: {cmprs}"]
+
 def post_file_status(uri: str, request_headers: list, work_dir: str, body: str) -> str:
     def _work_dir(work_dir: str):
         path = Path(work_dir)
@@ -91,13 +109,14 @@ def get_file_status(uri: str, request_headers: list, work_dir: str | None) -> st
     _URI = "/files/"
     requested_file = uri.split(_URI)[-1]
     if not work_dir or not _validate_file(work_dir, requested_file):
-        return get_missing_status()
+        return get_missing_status(request_headers)
     file_path = _validate_file(work_dir, requested_file)
     response_body = ""
     with open(file_path, "r") as f:
         response_body = f.read()
-    response_headers = ["Content-Type: application/octet-stream", f"Content-Length: {len(response_body)}"]
-    return _build_response([get_ok_status(response_headers), response_body])
+    response_body, proc_headers = process_body(response_body, request_headers)
+    response_headers = ["Content-Type: application/octet-stream", *proc_headers, ""]
+    return _build_response(["HTTP/1.1 200 OK", response_headers, response_body])
 
 def get_user_agent_status(uri: str, request_headers: list) -> str:
     _UA = "User-Agent: "
@@ -106,20 +125,25 @@ def get_user_agent_status(uri: str, request_headers: list) -> str:
         if h.startswith(_UA):
             response_body = h.split(_UA)[-1]
             break
-    response_headers = ["Content-Type: text/plain", f"Content-Length: {len(response_body)}"]
-    return _build_response([get_ok_status(response_headers), response_body])
+    response_body, proc_headers = process_body(response_body, request_headers)
+    response_headers = ["Content-Type: text/plain", *proc_headers, ""]
+    return _build_response(["HTTP/1.1 200 OK", response_headers, response_body])
 
 def get_echo_status(uri: str, request_headers: list) -> str:
     response_body = uri.split("/")[-1]
-    response_headers = ["Content-Type: text/plain", f"Content-Length: {len(response_body)}"]
-    return _build_response([get_ok_status(response_headers), response_body])
+    response_body, proc_headers = process_body(response_body, request_headers)
+    response_headers = ["Content-Type: text/plain", *proc_headers, ""]
+    return _build_response(["HTTP/1.1 200 OK", response_headers, response_body])
 
-def get_missing_status(response_headers: list = [""]) -> str:
+def get_missing_status(request_headers: list) -> str:
+    _, proc_headers = process_body("", request_headers)
+    response_headers = [*proc_headers, ""]
     return _build_response(["HTTP/1.1 404 Not Found", response_headers])
 
-
-def get_ok_status(response_headers: list = [""]) -> str:
-    return _build_response(["HTTP/1.1 200 OK", response_headers])
+def get_ok_status(request_headers: list) -> str:
+    _, proc_headers = process_body("", request_headers)
+    response_headers = ["", *proc_headers]
+    return _build_response(["HTTP/1.1 200 OK", [""]])
 
 def _build_response(arr):
     res = ""
