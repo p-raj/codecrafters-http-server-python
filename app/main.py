@@ -15,18 +15,19 @@ def process_request(data: bytes):
             break
         headers.append(h)
 
-    print(req, headers)
-    _process_headers(headers)
-    return _process_req(req)
+    return _process_req(req, headers)
 
-def _process_req(req: str):
+def _process_req(req: str, headers: list):
     req = req.split(" ")
     print("<_process_req> | ", req)
+    _process_headers(headers)
     if req[0] == "GET":
         if req[1] == "/":
             return get_ok_status()
         elif req[1].startswith("/echo"):
-            return get_echo_status(req[1])
+            return get_echo_status(req[1], headers)
+        elif req[1].startswith("/user-agent"):
+            return get_user_agent_status(req[1], headers)
         else:
             return get_missing_status()
 
@@ -37,18 +38,27 @@ def _process_headers(headers: list):
 ####################
 # Response Utils
 ####################
-def get_echo_status(uri: str) -> str:
-    echo = uri.split("/")[-1]
-    headers = ["Content-Type: text/plain", f"Content-Length: {len(echo)}"]
-    body = echo
-    return _build_response([get_ok_status(headers), body])
+def get_user_agent_status(uri: str, request_headers: list) -> str:
+    _UA = "User-Agent: "
+    response_body = ""
+    for h in request_headers:
+        if h.startswith(_UA):
+            response_body = h.split(_UA)[-1]
+            break
+    response_headers = ["Content-Type: text/plain", f"Content-Length: {len(response_body)}"]
+    return _build_response([get_ok_status(response_headers), response_body])
 
-def get_missing_status(headers: list = [""]) -> str:
-    return _build_response(["HTTP/1.1 404 Not Found", headers])
+def get_echo_status(uri: str, request_headers: list) -> str:
+    response_body = uri.split("/")[-1]
+    response_headers = ["Content-Type: text/plain", f"Content-Length: {len(response_body)}"]
+    return _build_response([get_ok_status(response_headers), response_body])
+
+def get_missing_status(response_headers: list = [""]) -> str:
+    return _build_response(["HTTP/1.1 404 Not Found", response_headers])
 
 
-def get_ok_status(headers: list = [""]) -> str:
-    return _build_response(["HTTP/1.1 200 OK", headers])
+def get_ok_status(response_headers: list = [""]) -> str:
+    return _build_response(["HTTP/1.1 200 OK", response_headers])
 
 def _build_response(arr):
     res = ""
