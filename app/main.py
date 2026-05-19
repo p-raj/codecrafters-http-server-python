@@ -1,4 +1,5 @@
 import socket  # noqa: F401
+import threading
 
 CRLF = "\r\n"
 
@@ -72,14 +73,7 @@ def _build_response(arr):
 ####################
 # Socket
 ####################
-def main():
-    # You can use print statements as follows for debugging, they'll be visible when running tests.
-    print("Logs from your program will appear here!")
-
-    # TODO: Uncomment the code below to pass the first stage
-    #
-    server_socket = socket.create_server(("localhost", 4221), reuse_port=True)
-    conn, addr = server_socket.accept() # wait for client
+def handle_client(conn, addr):
     with conn:
         while True:
             print(f"Connected by {addr}")
@@ -87,6 +81,22 @@ def main():
             if not data:
                 break
             conn.sendall(process_request(data).encode())
+
+
+def main():
+    server_socket = socket.create_server(("localhost", 4221), reuse_port=True)
+    try:
+        while True:
+            conn, addr = server_socket.accept() # wait for client
+            client_thread = threading.Thread(
+                target=handle_client,
+                args=(conn, addr)
+            )
+            client_thread.daemon = True
+            client_thread.start()
+            print(f"[ACTIVE CONNECTIONS] {threading.active_count() - 1}")
+    finally:
+        server_socket.close()
 
 ####################
 # Main
