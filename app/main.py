@@ -17,10 +17,11 @@ def process_request(data: bytes, work_dir: str | None):
         if h == "":
             break
         headers.append(h)
+    body = data[-1]
 
-    return _process_req(req, headers, work_dir)
+    return _process_req(req, headers, work_dir, body)
 
-def _process_req(req: str, headers: list, work_dir: str | None):
+def _process_req(req: str, headers: list, work_dir: str | None, body: str | None):
     req = req.split(" ")
     print("<_process_req> | ", req)
     _process_headers(headers)
@@ -35,7 +36,11 @@ def _process_req(req: str, headers: list, work_dir: str | None):
             return get_file_status(req[1], headers, work_dir)
         else:
             return get_missing_status()
-
+    elif req[0] == "POST":
+        if req[1].startswith("/files"):
+            return post_file_status(req[1], headers, work_dir, body)
+        else:
+            return get_missing_status()
 def _process_headers(headers: list):
     print("<_process_headers> | ", headers)
 
@@ -43,6 +48,29 @@ def _process_headers(headers: list):
 ####################
 # Response Utils
 ####################
+def post_file_status(uri: str, request_headers: list, work_dir: str, body: str) -> str:
+    def _work_dir(work_dir: str):
+        path = Path(work_dir)
+        # parents=True creates missing parent folders; exist_ok=True prevents errors if it exists
+        path.mkdir(parents=True, exist_ok=True)
+        return path.resolve()
+
+    def _file(file_path, content):
+        path = Path(file_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch(exist_ok=True)
+        path.write_text(content)
+        return path.resolve()
+
+    _URI = "/files/"
+    requested_file = uri.split(_URI)[-1]
+    target_dir = _work_dir(work_dir)
+    client_log_file = _file(
+        os.path.join(target_dir, requested_file),
+        content=body
+    )
+    return _build_response(["HTTP/1.1 201 Created", [""]])
+
 def get_file_status(uri: str, request_headers: list, work_dir: str | None) -> str:
     def _validate_file(target_directory, requested_filename):
         base_dir = Path(target_directory).resolve()
