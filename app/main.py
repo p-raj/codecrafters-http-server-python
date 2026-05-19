@@ -3,6 +3,8 @@ import threading
 import argparse
 from pathlib import Path
 import os
+import gzip
+import io
 
 CRLF = "\r\n"
 
@@ -65,6 +67,7 @@ def process_body(body: str, request_headers: list):
     if not cmprs:
         return body, [f"Content-Length: {len(body)}"]
     elif cmprs == "gzip":
+        body = gzip.compress(body.encode('utf-8'))
         return body, [f"Content-Length: {len(body)}", f"Content-Encoding: {cmprs}"]
 
 def post_file_status(uri: str, request_headers: list, work_dir: str, body: str) -> str:
@@ -145,14 +148,30 @@ def get_ok_status(request_headers: list) -> str:
     response_headers = ["", *proc_headers]
     return _build_response(["HTTP/1.1 200 OK", [""]])
 
-def _build_response(arr):
-    res = ""
-    for r in arr:
-        if isinstance(r, list):
-            res += _build_response(r)
-        else:
-            res += f"{r}{CRLF}"
-    return res
+def _build_response(data):
+    return RespEncoder().encode(data)
+
+class RespEncoder:
+    def __init__(self):
+        self.buffer = io.BytesIO()
+        self.buffer.seek(0)
+
+    def encode(self, payload):
+        self._encode(payload)
+        return self.buffer.getvalue()
+
+    def _encode(self, data):
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+
+        if isinstance(data, bytes):
+            self.buffer.write(data)
+            self.buffer.write(CRLF.encode())
+
+        elif isinstance(data, list):
+            for item in data:
+                self._encode(item)
+
 
 ####################
 # Socket
@@ -164,7 +183,9 @@ def handle_client(conn, addr, work_dir):
             data = conn.recv(1024)
             if not data:
                 break
-            conn.sendall(process_request(data, work_dir).encode())
+            res = process_request(data, work_dir)
+            print(res)
+            conn.sendall(res)
 
 
 def main(directory: str | None = None):
