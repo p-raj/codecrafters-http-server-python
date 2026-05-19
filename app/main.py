@@ -1,12 +1,14 @@
 import socket  # noqa: F401
 import threading
+import argparse
+from pathlib import Path
 
 CRLF = "\r\n"
 
 ####################
 # Request Utils
 ####################
-def process_request(data: bytes):
+def process_request(data: bytes, work_dir: str | None):
     data = data.decode()
     data = data.split(CRLF)
     req = data[0]
@@ -16,9 +18,9 @@ def process_request(data: bytes):
             break
         headers.append(h)
 
-    return _process_req(req, headers)
+    return _process_req(req, headers, work_dir)
 
-def _process_req(req: str, headers: list):
+def _process_req(req: str, headers: list, work_dir: str | None):
     req = req.split(" ")
     print("<_process_req> | ", req)
     _process_headers(headers)
@@ -29,6 +31,8 @@ def _process_req(req: str, headers: list):
             return get_echo_status(req[1], headers)
         elif req[1].startswith("/user-agent"):
             return get_user_agent_status(req[1], headers)
+        elif req[1].startswith("/files"):
+            return get_file_status(req[1], headers, work_dir)
         else:
             return get_missing_status()
 
@@ -39,6 +43,33 @@ def _process_headers(headers: list):
 ####################
 # Response Utils
 ####################
+def get_file_status(uri: str, request_headers: list, work_dir: str | None) -> str:
+    def _validate_file(target_directory, requested_filename):
+        base_dir = Path(target_directory).resolve()
+        # Resolve eliminates symlinks and structural ".." tricks automatically
+        target_file = (base_dir / requested_filename).resolve()
+        
+        # Check if target file is a child of the base directory
+        if base_dir not in target_file.parents and base_dir != target_file:
+            print("[SECURITY ALERT] Unauthorized access blocked.")
+            return None
+            
+        # Check existence and type using primitives
+        if target_file.exists() and target_file.is_file():
+            return target_file
+        return None
+
+    _URI = "/files/"
+    requested_file = uri.split(_URI)[-1]
+    if not work_dir or not _validate_file(work_dir, requested_file):
+        return get_missing_status()
+    file_path = _validate_file(work_dir, requested_file)
+    response_body = ""
+    with open(file_path, "r") as f:
+        response_body = f.read()
+    response_headers = ["Content-Type: application/octet-stream", f"Content-Length: {len(response_body)}"]
+    return _build_response([get_ok_status(response_headers), response_body])
+
 def get_user_agent_status(uri: str, request_headers: list) -> str:
     _UA = "User-Agent: "
     response_body = ""
@@ -73,24 +104,24 @@ def _build_response(arr):
 ####################
 # Socket
 ####################
-def handle_client(conn, addr):
+def handle_client(conn, addr, work_dir):
     with conn:
         while True:
             print(f"Connected by {addr}")
             data = conn.recv(1024)
             if not data:
                 break
-            conn.sendall(process_request(data).encode())
+            conn.sendall(process_request(data, work_dir).encode())
 
 
-def main():
+def main(directory: str | None = None):
     server_socket = socket.create_server(("localhost", 4221), reuse_port=True)
     try:
         while True:
             conn, addr = server_socket.accept() # wait for client
             client_thread = threading.Thread(
                 target=handle_client,
-                args=(conn, addr)
+                args=(conn, addr, directory)
             )
             client_thread.daemon = True
             client_thread.start()
@@ -102,4 +133,18 @@ def main():
 # Main
 ####################
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Low-level threaded file server.")
+    
+    # Define the --directory flag
+    parser.add_argument(
+        '--directory', 
+        type=str, 
+        required=False, 
+        help="The absolute or relative path to the directory containing files to serve.",
+        default=None,
+    )
+    
+    # Parse the incoming CLI flags
+    args = parser.parse_args()
+    
+    main(directory=args.directory)
