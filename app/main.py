@@ -41,7 +41,7 @@ def get_echo_status(uri: str) -> str:
     echo = uri.split("/")[-1]
     headers = ["Content-Type: text/plain", f"Content-Length: {len(echo)}"]
     body = echo
-    return f"{get_ok_status(headers)}{CRLF}{body}"
+    return _build_response([get_ok_status(headers), body])
 
 def get_missing_status(headers: list = [""]) -> str:
     return _build_response(["HTTP/1.1 404 Not Found", headers])
