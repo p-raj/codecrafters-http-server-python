@@ -25,6 +25,8 @@ def _process_req(req: str):
     if req[0] == "GET":
         if req[1] == "/":
             return get_ok_status()
+        elif req[1].startswith("/echo"):
+            return get_echo_status(req[1])
         else:
             return get_missing_status()
 
@@ -35,12 +37,18 @@ def _process_headers(headers: list):
 ####################
 # Response Utils
 ####################
-def get_missing_status() -> str:
-    return _build_response(["HTTP/1.1 404 Not Found", [""]])
+def get_echo_status(uri: str) -> str:
+    echo = uri.split("/")[-1]
+    headers = ["Content-Type: text/plain", f"Content-Length: {len(echo)}"]
+    body = echo
+    return f"{get_ok_status(headers)}{CRLF}{body}"
+
+def get_missing_status(headers: list = [""]) -> str:
+    return _build_response(["HTTP/1.1 404 Not Found", headers])
 
 
-def get_ok_status() -> str:
-    return _build_response(["HTTP/1.1 200 OK", [""]])
+def get_ok_status(headers: list = [""]) -> str:
+    return _build_response(["HTTP/1.1 200 OK", headers])
 
 def _build_response(arr):
     res = ""
