@@ -184,7 +184,7 @@ def handle_client(conn, addr, work_dir):
             if not data:
                 break
             res = process_request(data, work_dir)
-            print(res)
+            print("<process_response> | ", res)
             conn.sendall(res)
 
 
