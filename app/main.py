@@ -91,7 +91,7 @@ def post_file_status(uri: str, request_headers: list, work_dir: str, body: str) 
         os.path.join(target_dir, requested_file),
         content=body
     )
-    return _build_response(["HTTP/1.1 201 Created", [""]])
+    return _build_response(["HTTP/1.1 201 Created", []])
 
 def get_file_status(uri: str, request_headers: list, work_dir: str | None) -> str:
     def _validate_file(target_directory, requested_filename):
@@ -118,7 +118,7 @@ def get_file_status(uri: str, request_headers: list, work_dir: str | None) -> st
     with open(file_path, "r") as f:
         response_body = f.read()
     response_body, proc_headers = process_body(response_body, request_headers)
-    response_headers = ["Content-Type: application/octet-stream", *proc_headers, ""]
+    response_headers = ["Content-Type: application/octet-stream", *proc_headers]
     return _build_response(["HTTP/1.1 200 OK", response_headers, response_body])
 
 def get_user_agent_status(uri: str, request_headers: list) -> str:
@@ -129,63 +129,78 @@ def get_user_agent_status(uri: str, request_headers: list) -> str:
             response_body = h.split(_UA)[-1]
             break
     response_body, proc_headers = process_body(response_body, request_headers)
-    response_headers = ["Content-Type: text/plain", *proc_headers, ""]
+    response_headers = ["Content-Type: text/plain", *proc_headers]
     return _build_response(["HTTP/1.1 200 OK", response_headers, response_body])
 
 def get_echo_status(uri: str, request_headers: list) -> str:
     response_body = uri.split("/")[-1]
     response_body, proc_headers = process_body(response_body, request_headers)
-    response_headers = ["Content-Type: text/plain", *proc_headers, ""]
+    response_headers = ["Content-Type: text/plain", *proc_headers]
     return _build_response(["HTTP/1.1 200 OK", response_headers, response_body])
 
 def get_missing_status(request_headers: list) -> str:
     _, proc_headers = process_body("", request_headers)
-    response_headers = [*proc_headers, ""]
+    response_headers = [*proc_headers]
     return _build_response(["HTTP/1.1 404 Not Found", response_headers])
 
 def get_ok_status(request_headers: list) -> str:
     _, proc_headers = process_body("", request_headers)
-    response_headers = ["", *proc_headers]
-    return _build_response(["HTTP/1.1 200 OK", [""]])
+    response_headers = [*proc_headers]
+    return _build_response(["HTTP/1.1 200 OK", []])
 
-def _build_response(data):
-    return RespEncoder().encode(data)
+def _build_response(response_headers: list):
+    status: str = response_headers[0]
+    headers: list[str] = response_headers[1]
+    body=b""
+    if len(response_headers) > 2:
+        body = response_headers[2]
 
-class RespEncoder:
-    def __init__(self):
-        self.buffer = io.BytesIO()
-        self.buffer.seek(0)
-
-    def encode(self, payload):
-        self._encode(payload)
-        return self.buffer.getvalue()
-
-    def _encode(self, data):
-        if isinstance(data, str):
-            data = data.encode("utf-8")
-
-        if isinstance(data, bytes):
-            self.buffer.write(data)
-            self.buffer.write(CRLF.encode())
-
-        elif isinstance(data, list):
-            for item in data:
-                self._encode(item)
+    response = f"{status}{CRLF}"
+    for h in headers:
+        response += f"{h}{CRLF}"
+    response += f"{CRLF}"
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    return response.encode("utf-8") + body
 
 
 ####################
 # Socket
 ####################
+def extract_request(data: bytes):
+    header_end = data.find(b"\r\n\r\n")
+
+    if header_end == -1:
+        return None, data
+
+    headers_part = data[:header_end].decode()
+
+    content_length = 0
+
+    for line in headers_part.split("\r\n"):
+        if line.startswith("Content-Length:"):
+            content_length = int(line.split(":")[1].strip())
+
+    total_length = header_end + 4 + content_length
+
+    if len(data) < total_length:
+        return None, data
+
+    request = data[:total_length]
+    remaining = data[total_length:]
+
+    return request, remaining
 def handle_client(conn, addr, work_dir):
+    buffer = b""
     with conn:
         while True:
-            print(f"Connected by {addr}")
-            data = conn.recv(1024)
-            if not data:
-                break
-            res = process_request(data, work_dir)
-            print("<process_response> | ", res)
-            conn.sendall(res)
+            buffer += conn.recv(4096)
+            while True:
+                req, buffer = extract_request(buffer)
+                if req is None:
+                    break
+                response = process_request(req, work_dir)
+                conn.sendall(response)
 
 
 def main(directory: str | None = None):
