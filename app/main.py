@@ -4,9 +4,15 @@ import argparse
 from pathlib import Path
 import os
 import gzip
-import io
+from typing import TypedDict
 
 CRLF = "\r\n"
+
+
+class HttpResponse(TypedDict):
+    status: str
+    headers: list[str]
+    body: str | bytes
 
 ####################
 # Request Utils
@@ -51,6 +57,13 @@ def _process_headers(headers: list):
 ####################
 # Response Utils
 ####################
+def _should_close(request_headers: list):
+    _UA = "Connection: close"
+    for h in request_headers:
+        if h.startswith(_UA):
+            return [h]
+    return []
+
 def _compression(request_headers: list) -> str | None:
     _UA = "Accept-Encoding: "
     compression = None
@@ -63,14 +76,14 @@ def _compression(request_headers: list) -> str | None:
 
 def process_body(body: str, request_headers: list):
     cmprs = _compression(request_headers)
-    print("<process_body>", cmprs, cmprs == "gzip")
+    close = _should_close(request_headers)
     if not cmprs:
-        return body, [f"Content-Length: {len(body)}"]
+        return body, [f"Content-Length: {len(body)}", *close]
     elif cmprs == "gzip":
         body = gzip.compress(body.encode('utf-8'))
-        return body, [f"Content-Length: {len(body)}", f"Content-Encoding: {cmprs}"]
+        return body, [f"Content-Length: {len(body)}", f"Content-Encoding: {cmprs}", *close]
 
-def post_file_status(uri: str, request_headers: list, work_dir: str, body: str) -> str:
+def post_file_status(uri: str, request_headers: list, work_dir: str, body: str) -> HttpResponse:
     def _work_dir(work_dir: str):
         path = Path(work_dir)
         # parents=True creates missing parent folders; exist_ok=True prevents errors if it exists
@@ -87,13 +100,17 @@ def post_file_status(uri: str, request_headers: list, work_dir: str, body: str) 
     _URI = "/files/"
     requested_file = uri.split(_URI)[-1]
     target_dir = _work_dir(work_dir)
-    client_log_file = _file(
+    _file(
         os.path.join(target_dir, requested_file),
         content=body
     )
-    return _build_response(["HTTP/1.1 201 Created", []])
+    return {
+        "status": "HTTP/1.1 201 Created",
+        "headers": [],
+        "body": "",
+    }
 
-def get_file_status(uri: str, request_headers: list, work_dir: str | None) -> str:
+def get_file_status(uri: str, request_headers: list, work_dir: str | None) -> HttpResponse:
     def _validate_file(target_directory, requested_filename):
         base_dir = Path(target_directory).resolve()
         # Resolve eliminates symlinks and structural ".." tricks automatically
@@ -119,9 +136,13 @@ def get_file_status(uri: str, request_headers: list, work_dir: str | None) -> st
         response_body = f.read()
     response_body, proc_headers = process_body(response_body, request_headers)
     response_headers = ["Content-Type: application/octet-stream", *proc_headers]
-    return _build_response(["HTTP/1.1 200 OK", response_headers, response_body])
+    return {
+        "status": "HTTP/1.1 200 OK",
+        "headers": response_headers,
+        "body": response_body,
+    }
 
-def get_user_agent_status(uri: str, request_headers: list) -> str:
+def get_user_agent_status(uri: str, request_headers: list) -> HttpResponse:
     _UA = "User-Agent: "
     response_body = ""
     for h in request_headers:
@@ -130,43 +151,57 @@ def get_user_agent_status(uri: str, request_headers: list) -> str:
             break
     response_body, proc_headers = process_body(response_body, request_headers)
     response_headers = ["Content-Type: text/plain", *proc_headers]
-    return _build_response(["HTTP/1.1 200 OK", response_headers, response_body])
+    return {
+        "status": "HTTP/1.1 200 OK",
+        "headers": response_headers,
+        "body": response_body,
+    }
 
-def get_echo_status(uri: str, request_headers: list) -> str:
+def get_echo_status(uri: str, request_headers: list) -> HttpResponse:
     response_body = uri.split("/")[-1]
     response_body, proc_headers = process_body(response_body, request_headers)
     response_headers = ["Content-Type: text/plain", *proc_headers]
-    return _build_response(["HTTP/1.1 200 OK", response_headers, response_body])
+    return {
+        "status": "HTTP/1.1 200 OK",
+        "headers": response_headers,
+        "body": response_body,
+    }
 
-def get_missing_status(request_headers: list) -> str:
+def get_missing_status(request_headers: list) -> HttpResponse:
     _, proc_headers = process_body("", request_headers)
     response_headers = [*proc_headers]
-    return _build_response(["HTTP/1.1 404 Not Found", response_headers])
+    return {
+        "status": "HTTP/1.1 404 Not Found",
+        "headers": response_headers,
+        "body": "",
+    }
 
-def get_ok_status(request_headers: list) -> str:
+def get_ok_status(request_headers: list) -> HttpResponse:
     _, proc_headers = process_body("", request_headers)
-    response_headers = [*proc_headers]
-    return _build_response(["HTTP/1.1 200 OK", []])
-
-def _build_response(response_headers: list):
-    status: str = response_headers[0]
-    headers: list[str] = response_headers[1]
-    body=b""
-    if len(response_headers) > 2:
-        body = response_headers[2]
-
-    response = f"{status}{CRLF}"
-    for h in headers:
-        response += f"{h}{CRLF}"
-    response += f"{CRLF}"
-    if isinstance(body, str):
-        body = body.encode("utf-8")
-    return response.encode("utf-8") + body
-
+    return {
+        "status": "HTTP/1.1 200 OK",
+        "headers": [*proc_headers],
+        "body": "",
+    }
 
 ####################
 # Socket
 ####################
+
+def build_response(response_data: HttpResponse) -> tuple(bytes, bool):
+    should_close = False
+    response = f"{response_data['status']}{CRLF}"
+    for h in response_data["headers"]:
+        if h == "Connection: close":
+            should_close = True
+        response += f"{h}{CRLF}"
+    response += f"{CRLF}"
+    body = response_data["body"]
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    return response.encode("utf-8") + body, should_close
+
+
 def extract_request(data: bytes):
     header_end = data.find(b"\r\n\r\n")
 
@@ -190,6 +225,7 @@ def extract_request(data: bytes):
     remaining = data[total_length:]
 
     return request, remaining
+
 def handle_client(conn, addr, work_dir):
     buffer = b""
     with conn:
@@ -199,8 +235,11 @@ def handle_client(conn, addr, work_dir):
                 req, buffer = extract_request(buffer)
                 if req is None:
                     break
-                response = process_request(req, work_dir)
+                response_data = process_request(req, work_dir)
+                response, should_close = build_response(response_data)
                 conn.sendall(response)
+                if should_close:
+                    return
 
 
 def main(directory: str | None = None):
@@ -214,7 +253,6 @@ def main(directory: str | None = None):
             )
             client_thread.daemon = True
             client_thread.start()
-            print(f"[ACTIVE CONNECTIONS] {threading.active_count() - 1}")
     finally:
         server_socket.close()
 
