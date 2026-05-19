@@ -2,6 +2,7 @@ import socket  # noqa: F401
 import threading
 import argparse
 from pathlib import Path
+import os
 
 CRLF = "\r\n"
 
